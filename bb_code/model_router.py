@@ -308,6 +308,7 @@ class ProviderConfig:
 PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
     "ollama": {"base_url": DEFAULT_OLLAMA_URL, "model": DEFAULT_MODEL, "api_key_env_var": ""},
     "openai-compatible": {"base_url": "", "model": DEFAULT_MODEL, "api_key_env_var": "OPENAI_API_KEY"},
+    "xai": {"base_url": "https://api.x.ai/v1", "model": "grok-4", "api_key_env_var": "XAI_API_KEY"},
     "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4.1", "api_key_env_var": "OPENAI_API_KEY"},
     "anthropic": {
         "base_url": "https://api.anthropic.com",
@@ -328,7 +329,7 @@ def create_client(config: ProviderConfig) -> "OllamaClient | OpenAICompatibleCli
             **({"num_ctx": config.num_ctx} if config.num_ctx else {}),
             timeout_seconds=config.timeout_seconds,
         )
-    if config.provider in {"openai", "anthropic"}:
+    if config.provider in {"openai", "anthropic", "xai"}:
         if config.base_url and config.base_url.rstrip("/") not in {PROVIDERS[config.provider]["base_url"], PROVIDER_DEFAULTS[config.provider]["base_url"]}:
             raise ModelError("Use the official provider endpoint or configure a separate compatible provider.")
     if config.provider == "anthropic":
@@ -338,7 +339,7 @@ def create_client(config: ProviderConfig) -> "OllamaClient | OpenAICompatibleCli
             api_key_env_var=config.api_key_env_var if config.api_key_env_var not in {"", "OPENAI_API_KEY"} else "ANTHROPIC_API_KEY",
             timeout_seconds=config.timeout_seconds,
         )
-    if config.provider in ("openai", "openai-compatible"):
+    if config.provider in ("openai", "openai-compatible", "xai"):
         if not config.base_url:
             raise ModelError(f"Remote API base URL is required for provider `{config.provider}`.")
         return OpenAICompatibleClient(

@@ -18,6 +18,13 @@ def _read():
         return {'base_url':os.getenv('LABS_BASE_URL', 'https://productlabs.app'), 'projects':{}}
 
 
+def _endpoint(base):
+    # Use the same hosted site as the active sign-in without rewriting other project bindings.
+    if base_url(base) in HOSTED and os.environ.get("BB_CODE_LABS_HOST") in HOSTED:
+        return labs_oauth.ISSUER
+    return base
+
+
 def _account(base):
     # Keep the original Labs Keychain identity when using the new domain.
     if base_url(base) in HOSTED:
@@ -69,7 +76,7 @@ def save(root: Path, payload: dict):
         if organization:
             if base != data['base_url']:
                 raise ValueError('Save the new server before linking a product.')
-            rows = _catalog(base, _token(base))
+            rows = _catalog(_endpoint(base), _token(base))
             if not any(row['id'] == product and row['organization_uuid'] == organization for row in rows):
                 raise ValueError('This product is not available in the selected organization.')
         # Endpoint changes invalidate all old product bindings and opt-ins.
@@ -130,7 +137,7 @@ def _catalog(base, token):
 
 def browse(root, payload):
     with _LOCK:
-        data = _read();base = data['base_url']
+        data = _read();base = _endpoint(data['base_url'])
         token = _token(base)
         product = payload.get('product_id',data.get('projects',{}).get(str(root.resolve()),{}).get('product_id',''))
     if payload.get('kind') == 'products' and payload.get('group_by_organization'):
@@ -162,7 +169,7 @@ def runtime_server(root):
         from .subprocess_entry import worker_command
         return {'buildly_labs':{'type':'local','enabled':True,'timeout':25000,
             'command':worker_command('bb_code.labs_mcp'),
-            'environment':{'LABS_BASE_URL':data['base_url'],'LABS_API_TOKEN':token,'BUILDLY_PRODUCT_UUID':project.get('product_id','')}}}
+            'environment':{'LABS_BASE_URL':_endpoint(data['base_url']),'LABS_API_TOKEN':token,'BUILDLY_PRODUCT_UUID':project.get('product_id','')}}}
 
 
 def oauth(root, payload):

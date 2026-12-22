@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix='bb-code-mac-smoke-') as temp:
             raise AssertionError('Unauthenticated desktop request succeeded')
         except urllib.error.HTTPError as error:
             assert error.code == 403
-        for path in ['/', '/icon.png', '/manifest.json', '/service-worker.js', '/static/ide.js', '/static/providers.js', '/static/projects.js', '/static/mcp.js', '/static/labs.js', '/static/vendor/monaco/vs/editor/editor.main.js']:
+        for path in ['/', '/icon.png', '/manifest.json', '/service-worker.js', '/static/ide.js', '/static/workflows.js', '/static/providers.js', '/static/projects.js', '/static/mcp.js', '/static/labs.js', '/static/vendor/monaco/vs/editor/editor.main.js']:
             assert api(path), path
         assert api('/api/workspace')['root'] == str(root)
         status = subprocess.run([str(backend), 'opencode', 'status'], env=env, capture_output=True, text=True, check=True)
@@ -157,11 +157,11 @@ with tempfile.TemporaryDirectory(prefix='bb-code-mac-smoke-') as temp:
             print('PASS: actual native WebKit composer, Settings, and Alderaan model discovery', flush=True)
             # Let the native run-status poll observe the just-cancelled run.
             time.sleep(3)
-            # The bcode launcher must deliver folder events to an already-running app.
+            # Finder folder events must still reach the running app.
             second_root = Path(temp).resolve() / 'Second project with spaces'
             second_root.mkdir()
             previous_pid = ready['pid']
-            subprocess.run([str(backend), '--bcode', str(second_root), '--app'], env=env, check=True)
+            subprocess.run(['/usr/bin/open', '-a', str(args.app.resolve()), str(second_root)], env=env, check=True)
             for _ in range(300):
                 try:
                     changed = json.loads(connection_file.read_text())
@@ -171,14 +171,14 @@ with tempfile.TemporaryDirectory(prefix='bb-code-mac-smoke-') as temp:
                 except (OSError, ValueError):
                     pass
                 time.sleep(.1)
-            assert ready['pid'] != previous_pid, 'bcode did not open the requested project in the running app'
+            assert ready['pid'] != previous_pid, 'Finder did not open the requested project in the running app'
             assert api('/api/workspace')['root'] == str(second_root)
             try:
                 os.kill(previous_pid, 0)
                 raise AssertionError('Switching projects left the previous backend alive')
             except ProcessLookupError:
                 pass
-            print('PASS: bcode opens a folder in the running native app and cleans up the previous backend', flush=True)
+            print('PASS: Finder opens a folder in the running native app and cleans up the previous backend', flush=True)
             subprocess.run(['osascript', '-e', 'tell application id "com.buildly.code" to quit'], check=True)
             native_closed = True
             alive = True

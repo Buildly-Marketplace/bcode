@@ -91,7 +91,7 @@ def main(argv=None):
     app=native_app() if sys.platform=='darwin' else None
     if args.app or (app and not args.web):
         if app is None:parser.error('Install Buildly Code.app in Applications, or use --web / --cli')
-        subprocess.run(['/usr/bin/open','-a',str(app),str(root)],check=True)
+        subprocess.run(['/usr/bin/open','-n',str(app),'--args','--workspace',str(root)],check=True)
         return
     from .web_ui import serve_workspace
     serve_workspace(root,host=args.host,port=args.port,open_browser=not args.no_open)

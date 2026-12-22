@@ -143,6 +143,13 @@ final class DesktopModel: ObservableObject {
         env["PATH"] = resources.appendingPathComponent("tools").path + ":/usr/bin:/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "")
         env.removeValue(forKey: "PYTHONPATH")
         env.removeValue(forKey: "PYTHONHOME")
+        if UserDefaults.standard.bool(forKey: "useBuildlyLabs") {
+            env["BB_CODE_LABS_HOST"] = "https://labs.buildly.io"
+        }
+        if UserDefaults.standard.bool(forKey: "useChromeForLabs"),
+           NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") != nil {
+            env["BROWSER"] = "open -b com.google.Chrome %s"
+        }
         child.environment = env
         child.standardOutput = output
         child.standardInput = input
@@ -447,7 +454,8 @@ struct BuildlyCodeApp: App {
         }
     }
     var body: some Scene {
-        WindowGroup("Buildly Code") {
+        // Each process owns one backend. Additional project windows launch independently.
+        Window("Buildly Code", id: "workspace") {
             VStack(spacing: 0) {
                 if let connection = model.connection {
                     WorkspaceWebView(connection: connection, model: model).id(connection.url)

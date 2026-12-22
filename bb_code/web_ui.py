@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .diagnostics import SelfDiagnosticEngine
 from .subprocess_entry import project_python
-from . import task_chats
+from . import task_chats, workflows
 from . import workspace as ide_workspace
 from . import providers, usage, project_library, mcp_connections, labs
 from .model_router import ModelError, OllamaClient, OpenAICompatibleClient, AnthropicClient
@@ -1258,13 +1258,8 @@ def start_agent_run(root: Path, payload: dict[str, Any], settings_root: Path | N
     task = str(payload.get("task", payload.get("message", ""))).strip()
     if not task or len(task) > 32000:
         raise ValueError("Enter an agent task between 1 and 32000 characters.")
-    settings = resolve_settings(settings_root)
-    if settings.mode_providers.get("agent"):
-        config = settings.provider_config_for_mode("agent")
-        settings = settings.with_overrides(provider=config.provider, model=config.model,
-            api_base_url=config.base_url if config.provider != "ollama" else "",
-            ollama_url=config.base_url if config.provider == "ollama" else settings.ollama_url,
-            api_key_env_var=config.api_key_env_var)
+    owner = task_chats.find(root,payload["thread"])["owner"] if payload.get("thread") else None
+    settings = workflows.route(root, resolve_settings(settings_root), "agent", owner)
     if payload.get("thread"):
         return get_runner(settings_root).start(root, task, settings, thread_id=payload["thread"])
     return get_runner(settings_root).start(root, task, settings)
@@ -1276,7 +1271,7 @@ def chat_with_model(root: Path, payload: dict[str, Any], settings_root: Path | N
         return {"role": "assistant", "run": start_agent_run(root, payload, settings_root)}
     if mode not in WORK_MODES:
         raise ValueError("Unsupported chat mode")
-    settings = resolve_settings(settings_root or root)
+    settings = workflows.route(root, resolve_settings(settings_root or root), mode)
     message = str(payload.get("message", ""))
     open_files = [str(item) for item in payload.get("openFiles", []) if isinstance(item, str)]
 
@@ -2265,6 +2260,16 @@ def _make_handler(session: WorkspaceSession) -> type[BaseHTTPRequestHandler]:
                     if payload.get("root") != str(root):
                         raise ValueError("Project changed")
                     self._send_json({"messages":task_chats.history(root,str(payload.get("thread","")))})
+                elif parsed.path == "/api/workflow":
+                    if payload.get("root") != str(root):
+                        raise ValueError("Project changed")
+                    if payload.get("action") == "save":
+                        if get_runner(root).active:
+                            raise ValueError("Finish the active task before switching workflows")
+                        workflows.configure(root, payload)
+                    self._send_json(workflows.read(root))
+                elif parsed.path == "/api/workflow/review":
+                    self._send_json(workflows.review_run(root,get_runner(root),payload))
                 elif parsed.path == "/api/tasks":
                     self._send_json({"tasks":task_chats.request(root,payload), "projects":task_chats.projects()})
                 elif parsed.path == "/api/task-window":
@@ -2282,11 +2287,7 @@ def _make_handler(session: WorkspaceSession) -> type[BaseHTTPRequestHandler]:
                     if key:
                         if payload.get("root") != str(root):
                             raise ValueError("Project changed")
-                        item = task_chats.find(root,key)
-                        if payload.get("mode")=="agent" and item["owner"]=="AI · Alderaan":
-                            config = resolve_settings(session.settings_root).provider_config_for_mode("agent")
-                            if config.provider!="ollama" or urlparse(config.base_url).hostname!="alderaan.home":
-                                raise ValueError("Select Alderaan as Agent provider before sending this task")
+                        task_chats.find(root,key)
                     result=chat_with_model(root, payload, session.settings_root)
                     if "thread" in payload:
                         task_chats.history(root,key or "",payload["message"],result.get("content","") if not key else "")
@@ -2833,7 +2834,7 @@ APP_HTML = r"""<!doctype html>
       </section>
             <aside class="chat">
                 <div class="chat-head"><button id="threads" class="ide-button" style="max-width:62%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Tasks &amp; chats ▾</button><span id="approvalBadge" class="muted">Approval required</span></div>
-        <div class="modebar"><button class="active" data-mode="agent">Agent</button><button data-mode="plan">Plan</button><button data-mode="debug">Debug</button><button data-mode="hints">Hints</button></div>
+        <div class="modebar"><button class="active" data-mode="agent">Agent</button><button data-mode="plan">Plan</button><button data-mode="chat">Chat</button><button data-mode="debug">Debug</button><button data-mode="hints">Hints</button></div>
         <details id="stepPanel" style="padding:6px 12px;max-height:36vh;overflow:auto"><summary id="stepHeadline">Staged task · Python</summary>
         <p>Uses committed HEAD and the project virtual environment. Enter a task in chat, then start here.</p>
         <button id="stepStart">Start staged</button> <button id="stepPause">Pause</button> <button id="stepResume">Resume</button>
@@ -3422,7 +3423,7 @@ APP_HTML = r"""<!doctype html>
       "openai": "OpenAI (ChatGPT)",
       "anthropic": "Anthropic (Claude)"
     };
-    const WORK_MODES = ["agent", "plan", "debug", "hints"];
+    const WORK_MODES = ["agent", "plan", "chat", "debug", "hints"];
     const MODE_LABELS = { agent: "Agent", plan: "Plan", debug: "Debug", hints: "Hints" };
 
     function providerOptionsHtml(selected) {
@@ -3612,7 +3613,7 @@ APP_HTML = r"""<!doctype html>
         <small data-live-model></small><small data-live-detail></small>
         <div class="agent-live-actions"><button data-show-activity>Activity & changes</button>
         ${waiting ? '<button data-show-approval>Review approval ↓</button>' : ''}
-        ${!stopping ? `<button data-run="${escapeHtml(run.id)}" data-agent-action="${d.approval_mode === 'run' ? 'ask' : 'run'}">${d.approval_mode === 'run' ? 'Ask before actions' : 'Allow all for this task'}</button>` : ''}
+        ${!stopping && !d.workflow ? `<button data-run="${escapeHtml(run.id)}" data-agent-action="${d.approval_mode === 'run' ? 'ask' : 'run'}">${d.approval_mode === 'run' ? 'Ask before actions' : 'Allow all for this task'}</button>` : ''}
         <button data-run="${escapeHtml(run.id)}" data-agent-action="cancel" ${stopping ? 'disabled' : ''}>${stopping ? 'Stopping…' : 'Stop'}</button></div>
         ${d.approval_mode === 'run' ? '<small>All actions approved for this task only.</small>' : ''}`;
       }
@@ -3638,6 +3639,7 @@ APP_HTML = r"""<!doctype html>
       return `<div class="agent-question">${escapeHtml(d.task || run.label)}</div><span class="agent-status">${escapeHtml(label)}</span>
         <p>${live ? escapeHtml(run.progress_message) : ""} ${live ? `<button data-run="${escapeHtml(run.id)}" data-agent-action="cancel" ${stopping ? "disabled" : ""}>${stopping ? "Cancelling…" : "Cancel"}</button>` : ""}</p>
         ${permissions}
+        ${window.reviewControls?.(run)||""}
         <div class="agent-output">${renderMarkdown(live ? d.output || "" : run.summary || "")}</div>
         ${!live && ((run.files_changed || []).length || run.status !== "completed") ? `<p class="muted">${escapeHtml(d.verification || ((run.files_changed || []).length ? "Review retained changes before applying them." : "No file changes were collected."))}</p>` : ""}
         ${d.recovered_tool_errors ? `<p>Recovered operations: ${d.recovered_tool_errors}</p>` : ""}
@@ -4122,6 +4124,7 @@ APP_HTML = r"""<!doctype html>
   <script src="/static/mcp.js"></script>
   <script src="/static/labs.js"></script>
   <script src="/static/composer.js"></script>
+  <script src="/static/workflows.js"></script>
   <script src="/static/tasks.js"></script>
 </body>
 </html>

@@ -24,7 +24,7 @@ from .project_memory import project_context
 from .review_flow import REVIEW_PERMISSIONS, answer_prompt, configure_review, contradictory_reuse_percentage, incomplete_answer, inspection_context, is_review
 from .subprocess_entry import worker_command
 from .providers import PROVIDERS, credential
-from . import usage, mcp_connections
+from . import usage, mcp_connections, workflows
 from .opencode import check_binary, find_binary, SUPPORTED_VERSION
 from .run_panel import get_run_panel
 from .settings import AgentSettings
@@ -240,7 +240,12 @@ class OpenCodeRunner:
         task = task.strip()
         if not task or len(task) > 32000:
             raise ValueError("Enter an agent task between 1 and 32000 characters.")
-        config = runtime_config(settings, root)
+        review = is_review(task)
+        policy = workflows.read(root)
+        gate = policy.get("review", "code")
+        # Review permissions deny every MCP tool. Skip discovery and credential
+        # resolution entirely, including disabled or offline project services.
+        config = runtime_config(settings, None if review else root)
         binary = find_binary()
         check_binary(binary)
         # Validate before creating a persisted run, then reserve one GPU task at a time.
@@ -256,8 +261,8 @@ class OpenCodeRunner:
                 from .task_chats import context as thread_context
                 context += thread_context(root, thread_id)
             run = self.store.start_run(task[:120], "opencode", {"task": task, "thread_id": thread_id, "repository": str(root),
-                "model": settings.model, "model_provider": settings.provider, "runtime_version": SUPPORTED_VERSION, "approval_mode": "ask", "context_sources": context_sources})
-            control = {"review": is_review(task), "answer_phase": False, "inspection_tools": [], "context": context, "sources": context_sources, "stop": threading.Event(), "proc": None, "session": None,
+                "review":gate, "workflow":policy.get("mode"), "model": settings.model, "model_provider": settings.provider, "runtime_version": SUPPORTED_VERSION, "approval_mode": "ask", "context_sources": context_sources})
+            control = {"review": review, "gate":gate, "managed":bool(policy), "task": task, "answer_phase": False, "inspection_tools": [], "context": context, "sources": context_sources, "stop": threading.Event(), "proc": None, "session": None,
                        "thread": None, "api_lock": threading.Lock(), "process_lock": threading.Lock()}
             self.active[run["id"]] = control
             thread = threading.Thread(target=self._execute, args=(run["id"], root, task, config, binary, control, settings), daemon=True)
@@ -367,7 +372,10 @@ class OpenCodeRunner:
                 if any(statuses.get(name) != "connected" for name in config["mcp"]):
                     raise ValueError("An enabled MCP connection failed. Test or disable it in MCP Connections before retrying.")
             # Session-scoped rules override inherited project agent permissions.
-            rules = [{"permission": action, "pattern": "*", "action": effect} for action, effect in (REVIEW_PERMISSIONS if control["review"] else PERMISSIONS).items()]
+            permissions = dict(PERMISSIONS)
+            if control.get("gate") in ("commit","pr"):
+                permissions["edit"] = "allow"
+            rules = [{"permission": action, "pattern": "*", "action": effect} for action, effect in (REVIEW_PERMISSIONS if control["review"] else permissions).items()]
             session = self._request(control, "POST", "/session", json={"title": task[:120], "permission": rules})
             control["session"] = session["id"]
             self._details(run_id, session_id=session["id"])
@@ -566,15 +574,35 @@ class OpenCodeRunner:
             if baseline:
                 try:
                     files, diff = collect_diff(worktree, baseline)
-                    self._details(run_id, diff=diff, patch_path=str(worktree.parent / "changes.patch"))
+                    patch = worktree.parent / "changes.patch"
+                    self._details(run_id, diff=diff, patch_path=str(patch),
+                                  patch_hash=hashlib.sha256(patch.read_bytes()).hexdigest())
                 except Exception as exc:
                     result_status, result_text = "failed", f"Could not collect agent changes: {exc}"
             with self.lock:
                 if control["stop"].is_set() and cleanup_error is None:
                     result_status, result_text = "cancelled", "Agent stopped. Partial changes remain in its worktree for review."
                 self._details(run_id, permissions=[])
+                if files and result_status == "completed" and control.get("gate") == "pr":
+                    details = self.store.get_run(run_id)["details"]
+                    try:
+                        workflows.prepare_branch(root, run_id, details, patch.read_bytes())
+                        self._details(run_id, branch=details["branch"], commit=details["commit"],
+                                      proposal=workflows.proposal(details, files, result_text))
+                    except (OSError, ValueError) as exc:
+                        result_status = "needs_review"
+                        result_text += f"\nCould not prepare PR branch: {exc}"
                 self.store.update_run(run_id, status=result_status, summary=result_text, files_changed=files,
                                       finished_at=self.store._now(), progress=100, progress_message=result_status)
+                thread_id = self.store.get_run(run_id)["details"].get("thread_id")
+                if thread_id and control.get("managed"):
+                    from .task_chats import tasks
+                    try:
+                        tasks(root, dict(root=str(root.resolve()),action="record",id=thread_id,
+                                         role=settings.provider,
+                                         text=f"{result_status} · {run_id} · {', '.join(files)[:1500]}\n{result_text[-3200:]}"))
+                    except Exception as exc:
+                        self._details(run_id, handoff_error=str(exc)[:160])
                 self.active.pop(run_id, None)
 
     def _continue_response(self, run_id: str, control: dict, sid: str, config: dict, reason: str) -> bool:
@@ -697,6 +725,8 @@ class OpenCodeRunner:
         with control["api_lock"]:
             if control["stop"].is_set():
                 raise ValueError("This run is cancelling.")
+            if reply == "run" and control.get("managed"):
+                raise ValueError("Project review policy requires individual command approval")
             if reply in {"run", "ask"}:
                 control["approve_run"] = reply == "run"
                 self._details(run_id, approval_mode=reply)

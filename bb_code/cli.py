@@ -233,7 +233,7 @@ def plan(
         typer.Option("--timeout", help="Ollama generation timeout in seconds."),
     ] = None,
 ) -> None:
-    """Generate an implementation plan using the configured Ollama model."""
+    """Generate an implementation plan using the project planning provider."""
     repo_root = Path.cwd()
     ensure_bb_dirs(repo_root)
 
@@ -681,7 +681,8 @@ def opencode_run(
     ensure_bb_dirs(repo_root)
     try:
         runner = get_runner(repo_root)
-        run = runner.start(repo_root, task, load_settings(repo_root))
+        from .workflows import route
+        run = runner.start(repo_root, task, route(repo_root, resolve_settings(repo_root), "agent"))
     except (ValueError, OSError) as exc:
         console.print(str(exc), markup=False)
         raise typer.Exit(code=1)

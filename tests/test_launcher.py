@@ -11,7 +11,7 @@ def test_native_open_handles_spaces_and_shell_characters(tmp_path,monkeypatch):
     monkeypatch.setattr(launcher,'native_app',lambda:app)
     monkeypatch.setattr(launcher.subprocess,'run',lambda args,**kwargs:calls.append(args))
     launcher.main([str(folder)])
-    assert calls==[['/usr/bin/open','-a',str(app),str(folder)]]
+    assert calls==[['/usr/bin/open','-n',str(app),'--args','--workspace',str(folder)]]
 
 
 def test_browser_explicit_and_nonmac_default(tmp_path,monkeypatch):

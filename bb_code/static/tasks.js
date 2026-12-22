@@ -7,7 +7,10 @@
       <select id="taskSelect" aria-label="Task chat"></select>
       <div><input maxlength="180" id="taskTitle" placeholder="New task title"><button id="taskCreate">New chat</button></div>
       <fieldset id="taskDetails" style="display:grid;gap:10px;min-width:0">
-        <label>Assigned to <select id="taskOwner"><option>AI · Alderaan</option><option>Human</option><option>Other</option></select></label>
+        <label>Assigned to <select id="taskOwner"><option>Project workflow</option><option>AI · Alderaan</option><option>AI · OpenAI</option><option>AI · Claude</option><option>AI · Grok</option><option>AI · Compatible</option><option>Human</option><option>Other</option></select></label>
+        <label>Feature <input id="taskFeature" maxlength="120" placeholder="Feature name or Labs ID"></label>
+        <label>Handoff from <select id="taskUpstream"></select></label>
+        <small>Agent uses the assignment. A linked task shares its latest notes and result after human review starts. No files are merged.</small>
         <label>Status <select id="taskStage"><option>Planned</option><option>Working</option><option>Human review</option><option>Changes requested</option><option>Accepted</option></select></label>
         <button id="taskSave">Save assignment and status</button>
         <strong>Developer check-in</strong>
@@ -31,6 +34,15 @@
     $('taskDetails').disabled=!t;
     $('taskOwner').value=t?.owner||'Human';
     $('taskStage').value=t?.stage||'Planned';
+    $('taskFeature').value=t?.feature||'';
+    const sources=()=>{
+      const feature=$('taskFeature').value.trim();
+      $('taskUpstream').replaceChildren(new Option('No handoff',''),...items.filter(s=>s.id!==id&&feature&&s.feature===feature).map(s=>new Option(s.title+' · '+s.stage,s.id)));
+    };
+    $('taskFeature').oninput=sources;
+    sources();
+    $('taskUpstream').value=t?.upstream||'';
+    window.refreshWorkflow?.();
     $('threads').textContent=t ? t.title+' · '+t.owner+' ▾' : 'Tasks & chats ▾';
     $('threads').title=t ? t.title+' · '+t.owner+' · '+t.stage : 'Projects & task chats';
     $('taskRoot').textContent=root;
@@ -86,7 +98,11 @@
   $('taskClose').onclick=()=>hub.close();
   picker.onchange=()=>{if(busy||!discard()){picker.value=id;return;}activate(picker.value);hub.close();};
   $('taskCreate').onclick=()=>{if(discard())action({action:'create',title:$('taskTitle').value});};
-  $('taskSave').onclick=()=>action({action:'update',owner:$('taskOwner').value,stage:$('taskStage').value});
+  $('taskSave').onclick=()=>{
+    const owner=$('taskOwner').value, upstream=$('taskUpstream').value;
+    if(upstream&&!confirm('Include the selected task’s recent notes and results in the next task’s model context?'))return;
+    action({action:'update',owner,stage:$('taskStage').value,feature:$('taskFeature').value.trim(),upstream});
+  };
   $('taskNote').onclick=()=>action({action:'note',text:brief.value});
   for(const [button,provider] of [['taskAI','openai'],['taskClaude','anthropic']]){
     $(button).onclick=()=>{if(brief.value.trim()&&confirm('Send this brief to '+provider+' once? API charges may apply.'))action({action:'review',provider,text:brief.value,approve:true});};
@@ -94,7 +110,7 @@
   $('taskProject').onclick=()=>{hub.close();$('chooseProject').click();};
   $('taskLabs').onclick=()=>{hub.close();window.bbLabs.show();};
   $('taskWindow').onclick=()=>post({destination:$('taskDestination').value},'/api/task-window').then(()=>hub.close()).catch(e=>$('taskFeedback').textContent=String(e));
-  window.taskMenu={load,get id(){return id;},async labs(title,text){
+  window.taskMenu={load,get owner(){return items.find(t=>t.id===id)?.owner},get id(){return id;},async labs(title,text){
     if(busy||state.sending||!discard())return false;
     const old=id;
     await action({action:'create',title:title.slice(0,180),text});

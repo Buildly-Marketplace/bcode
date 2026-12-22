@@ -1,4 +1,5 @@
 """Interactive ProductLabs sign-in. Public native client, one pending login per backend."""
+import os
 import base64
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -10,9 +11,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, build_opener
 import webbrowser
 
-from .labs_client import NoRedirect
+from .labs_client import HOSTED, NoRedirect
 
-ISSUER = 'https://productlabs.app'
+ISSUER = os.environ.get('BB_CODE_LABS_HOST', 'https://productlabs.app')
+if ISSUER not in HOSTED:
+    raise ValueError("Choose an official hosted Labs site")
 CLIENT_ID = 'buildly-code'
 PORT = 18798
 SCOPES = 'products backlog'

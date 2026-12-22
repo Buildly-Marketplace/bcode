@@ -63,7 +63,7 @@ For a real native WebKit check, launch the app with `--workspace /path/to/dispos
 
 Sources: [PyInstaller macOS packaging](https://pyinstaller.org/en/stable/feature-notes.html), [Apple local-network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 
-The installer also installs `/usr/local/bin/bcode`. `bcode /path/to/project` sends an open-folder event to the native app, including when it is already running. `--web` serves a browser workspace; `--cli` opens a terminal command loop. Commands after `--` run directly in the selected project. The Dock icon uses the approved Buster artwork with the bcode wordmark.
+The installer also installs `/usr/local/bin/bcode`. `bcode /path/to/project` launches one independent window directly in that project. Existing project windows stay open. Launching the app without a folder shows the picker. See [project workflows](../devdocs/guides/project-workflows.md). `--web` serves a browser workspace; `--cli` opens a terminal command loop. Commands after `--` run directly in the selected project. The Dock icon uses the approved Buster artwork with the bcode wordmark.
 
 ## Release updates
 

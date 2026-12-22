@@ -14,7 +14,7 @@ SETTINGS_FILE = "settings.json"
 
 # Work types a mode/command can be assigned its own provider for, at the user's
 # discretion. Anything not present here falls back to the top-level `provider`.
-WORK_MODES: tuple[str, ...] = ("agent", "plan", "debug", "hints")
+WORK_MODES: tuple[str, ...] = ("agent", "plan", "chat", "debug", "hints")
 THINKING_TIMEOUT_SECONDS = 900
 
 
