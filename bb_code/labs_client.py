@@ -1,4 +1,4 @@
-"""Bounded, read-only Labs API adapter shared by the UI and local MCP worker.
+"""Bounded Labs API adapter shared by the UI and local MCP worker.
 
 API contract: Buildly-Labs/bb-agent-manager tools/buildly_labs.py and Labs
 public_api.py. No background jobs, model calls, disk cache, or sync database.
@@ -36,14 +36,24 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def get_json(base: str, token: str, endpoint: str, params: dict) -> dict:
-    """One bounded GET. Never follow redirects with a credential attached."""
+    return request_json(base, token, endpoint, params)
+
+
+def request_json(base, token, endpoint, params, method="GET", body=None):
+    """One bounded request. Never follow redirects with a credential attached."""
     if not token or len(token) > 4096 or any(c in token for c in '\r\n\0'):
         raise ValueError('Add a Labs API token in Labs settings or set LABS_API_TOKEN.')
     origin = base_url(base)
     headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json'}
     if origin in HOSTED:
         headers['X-API-Token'] = token
-    request = Request(origin + '/api/v1/' + endpoint + '?' + urlencode(params), headers=headers)
+    url = origin + '/api/v1/' + endpoint
+    if params:
+        url += '?' + urlencode(params)
+    if body is not None:
+        headers['Content-Type'] = 'application/json'
+    request = Request(url, data=json.dumps(body).encode() if body is not None else None,
+                      headers=headers, method=method)
     try:
         with build_opener(NoRedirect()).open(request, timeout=10) as response:
             deadline = time.monotonic() + 10
@@ -64,6 +74,11 @@ def get_json(base: str, token: str, endpoint: str, params: dict) -> dict:
     except HTTPError as exc:
         messages = {401:'Labs token expired or was rejected.', 403:'Labs token lacks access. Check read:products and read:backlog scopes.',
                     404:'This Labs server does not expose this API endpoint.', 429:'Labs rate limit reached. Retry later.'}
+        if '/board/' in endpoint:
+            messages.update({403: 'Check organization access and the required backlog scope.',
+                             404: 'Labs board endpoint or linked record unavailable.',
+                             409: 'A matching record exists. Refresh before retrying.',
+                             422: 'Labs rejected the board fields.'})
         raise ValueError(messages.get(exc.code, f'Labs request failed (HTTP {exc.code}).')) from None
     except (URLError, TimeoutError, OSError):
         raise ValueError('Could not reach Labs within the request timeout.') from None

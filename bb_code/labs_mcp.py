@@ -1,9 +1,10 @@
-"""Small read-only MCP stdio worker. Blocks on stdin; no timers or listeners."""
+"""Small MCP stdio worker. Blocks on stdin; no timers or listeners."""
 from __future__ import annotations
 import json
 import os
 import sys
 from .labs_client import fetch
+from . import labs_board
 
 VERSIONS = {'2024-11-05','2025-03-26','2025-06-18'}
 SCHEMA = {'type':'object','properties':{
@@ -20,11 +21,16 @@ for tool in TOOLS:
     tool['annotations'] = {'readOnlyHint':True,'destructiveHint':False,'idempotentHint':True,'openWorldHint':True}
 
 
+TOOLS.extend(labs_board.tools())
+
+
 def call(name: str, args: dict):
     tool = next((t for t in TOOLS if t['name']==name),None)
     if not tool: raise ValueError('Unknown Labs tool.')
     if not isinstance(args,dict) or set(args) - set(tool['inputSchema']['properties']):
         raise ValueError('Invalid Labs tool arguments.')
+    if name in labs_board.ROUTES:
+        return labs_board.call(tool, args)
     kind = {'labs_products':'products','labs_repositories':'repositories'}.get(name,args.get('kind'))
     if name=='labs_work_items' and kind not in {'features','issues','punchlist','tasks'}:
         raise ValueError('Choose features, issues, punchlist, or tasks.')

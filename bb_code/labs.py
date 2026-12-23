@@ -59,6 +59,7 @@ def config(root: Path):
         project = data.get('projects', {}).get(str(root.resolve()), {})
         return {'base_url':data['base_url'], 'product_id':project.get('product_id',''),
                 'organization_id':project.get('organization_id',''),
+                'write_enabled':project.get('write_enabled',False),
                 'enabled':project.get('enabled',False), 'workspace':str(root.resolve()),
                 'oauth':labs_oauth.status() if base_url(data['base_url']) in HOSTED else 'unsupported',
                 'credential_available':bool(_token(data['base_url'])),
@@ -73,6 +74,15 @@ def save(root: Path, payload: dict):
         if len(product)>200 or any(c in product for c in '\r\n\0'): raise ValueError('Invalid product ID.')
         if not isinstance(payload.get('enabled',False), bool): raise ValueError('Enabled must be true or false.')
         organization = str(payload.get('organization_id') or '').strip() if product else ''
+        writes = payload.get('write_enabled', False)
+        if not isinstance(writes, bool):
+            raise ValueError('Board writes must be true or false.')
+        if writes:
+            from .labs_board import identifier
+            if not payload.get('enabled') or payload.get('workspace') != str(root.resolve()):
+                raise ValueError('Enable MCP in the current workspace before allowing writes.')
+            identifier(organization)
+            identifier(product)
         if organization:
             if base != data['base_url']:
                 raise ValueError('Save the new server before linking a product.')
@@ -82,7 +92,7 @@ def save(root: Path, payload: dict):
         # Endpoint changes invalidate all old product bindings and opt-ins.
         if base != data['base_url']: data['projects'] = {}
         data['base_url'] = base
-        data.setdefault('projects',{})[str(root.resolve())] = {'product_id':product,'organization_id':organization,'enabled':payload.get('enabled',False)}
+        data.setdefault('projects',{})[str(root.resolve())] = {'product_id':product,'organization_id':organization,'write_enabled':writes,'enabled':payload.get('enabled',False)}
         path = providers.data_directory() / 'labs.json'
         temporary = path.with_suffix('.tmp')
         temporary.write_text(json.dumps(data,indent=2));temporary.chmod(0o600);temporary.replace(path)
@@ -169,7 +179,9 @@ def runtime_server(root):
         from .subprocess_entry import worker_command
         return {'buildly_labs':{'type':'local','enabled':True,'timeout':25000,
             'command':worker_command('bb_code.labs_mcp'),
-            'environment':{'LABS_BASE_URL':_endpoint(data['base_url']),'LABS_API_TOKEN':token,'BUILDLY_PRODUCT_UUID':project.get('product_id','')}}}
+            'environment':{'LABS_BOARD_WRITES':'1' if project.get('write_enabled') is True else '0',
+                           'BUILDLY_ORGANIZATION_UUID':project.get('organization_id',''),
+                           'LABS_BASE_URL':_endpoint(data['base_url']),'LABS_API_TOKEN':token,'BUILDLY_PRODUCT_UUID':project.get('product_id','')}}}
 
 
 def oauth(root, payload):

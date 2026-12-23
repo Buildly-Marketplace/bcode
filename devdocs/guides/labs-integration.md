@@ -1,6 +1,6 @@
 # ProductLabs integration
 
-Buildly Code includes a purpose-built, read-only Labs adapter instead of embedding a full bb-agent-manager fork. It reuses the upstream API contract, not its model routing, memory/workflow automation, or server deployment stack. Existing generic Buildly MCP connections remain available.
+The Labs adapter starts in read-only mode. You can enable board changes for an individual project while keeping the existing model and MCP connections.
 
 ## Configuration
 
@@ -9,7 +9,7 @@ Buildly Code includes a purpose-built, read-only Labs adapter instead of embeddi
 3. Create a token in Labs Settings → API keys with `read:products` and `read:backlog`. Save it in Keychain or the backend session. `LABS_API_TOKEN` overrides stored tokens. Tokens are bound to the configured server URL. No token values are returned to the browser after saving.
 4. Fetch Products & repos, select a product, and link it to the current folder. Use the existing project picker for another local checkout. A product can link to multiple folders; its product cards can open those saved folders.
 5. Browse work items and select **Add to agent prompt**. This composes a task; it does not start execution. Choose the desired model before sending.
-6. Optionally enable Labs MCP for new agent runs in that folder. All three tools are read-only and use the existing agent approval policy. The model/provider is unchanged.
+6. Optionally enable Labs MCP for new agent runs in that folder. The three default tools are read-only and use the existing agent approval policy. The model/provider is unchanged.
 
 Settings and folder links live in the user data directory's `labs.json`, not the Git repository. Changing servers clears product links and opt-ins. Remove saved tokens in Labs settings; environment credentials remain until removed from the environment. Existing runs retain their launch-time settings and credentials until stopped.
 
@@ -22,9 +22,9 @@ Settings and folder links live in the user data directory's `labs.json`, not the
 | Punchlist | `GET /api/v1/punchlist` | Product-filtered page using Bearer-token team access |
 | Tasks | `GET /api/v1/tasks` | Product-filtered page using Bearer-token team access |
 
-Uses `Authorization: Bearer`, no redirects, and no remote mutations. Features/issues preserve the upstream next offset even when filtering returns no matches. Pages default to 25 items, max 100; responses are capped at 2 MiB, descriptions at 8,000 characters. Requests have a 10-second socket timeout and a 10-second read budget; MCP allows 25 seconds. Only normalized work-item fields are returned. There is no unbounded prefetch or persistent response cache.
+Uses `Authorization: Bearer`, no redirects, and explicit project opt-in for remote mutations. Features/issues preserve the upstream next offset even when filtering returns no matches. Pages default to 25 items, max 100; responses are capped at 2 MiB, descriptions at 8,000 characters. Requests have a 10-second socket timeout and a 10-second read budget; MCP allows 25 seconds. Only normalized work-item fields are returned. There is no unbounded prefetch or persistent response cache.
 
-Repository URLs come from `github_repo_url`, `repository_url`, or `repo_url` at product/metadata level. This is not a separate GitHub repository inventory or automatic clone service. OAuth browser login, remote status updates, comment writes, and full bidirectional synchronization are outside this first version.
+Repository URLs come from `github_repo_url`, `repository_url`, or `repo_url` at product/metadata level. This is not a separate GitHub repository inventory or automatic clone service. Comment writes and background synchronization are unsupported.
 
 Compatibility sources:
 - [bb-agent-manager Labs tools](https://github.com/Buildly-Labs/bb-agent-manager/blob/main/bb_agent_manager/tools/buildly_labs.py), reviewed blob `e12c74e4b39fd2a10f19a6ffb13c8b8536f255bd`.
@@ -56,4 +56,15 @@ ProductLabs owns issue state. Refresh uses the product-linked bearer-token backl
 
 Use Developer tools in the ProductLabs dialog to compare the current linked product with the folder's GitHub origin. The comparison reads the current backlog page and 25 recent GitHub issues. Only the github_issue_url field on the record or in metadata determines a match. Text in issue descriptions never selects a repository. This is a review aid, not a write operation.
 
-Before enabling write synchronization, verify the ProductLabs deployment's issue mapping and permissions. Its product-key write API uses different credentials from the read-only team token. Keep sync server-side, store stable external IDs and require preview and confirmation for publication. Test idempotent retries and conflicting edits before enabling writes.
+## Board changes
+
+Deploy the Labs board router before enabling writes. In ProductLabs, select an organization and link a product. Enable local MCP and the separate board write checkbox, then save and start a new task. Use a credential with `write:backlog` in addition to the read scopes. Runs with writes enabled require individual approvals. Review-only runs have no MCP access.
+
+For standalone stdio, set `LABS_BOARD_WRITES=1`, `BUILDLY_ORGANIZATION_UUID` and `BUILDLY_PRODUCT_UUID` in the worker environment. The endpoint prefix is `/api/v1/organizations/{organization_uuid}/products/{product_uuid}/board`.
+
+- `labs_board_statuses` lists column UUIDs and display order.
+- `labs_create_status` takes a name. `labs_update_status` takes an id and a name or positive order_id.
+- `labs_create_feature` and `labs_create_issue` require name and status UUID. Issues also require feature_uuid. Description is optional.
+- `labs_update_feature` and `labs_update_issue` take an id and changed fields only. An empty description clears it.
+
+There are no delete tools. Refresh the board after timeouts before retrying a create. Duplicate checks do not guarantee idempotency during concurrent writes.

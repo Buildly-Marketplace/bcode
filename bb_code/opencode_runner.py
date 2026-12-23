@@ -246,6 +246,8 @@ class OpenCodeRunner:
         # Review permissions deny every MCP tool. Skip discovery and credential
         # resolution entirely, including disabled or offline project services.
         config = runtime_config(settings, None if review else root)
+        labs_env = config.get("mcp", {}).get("buildly_labs", {}).get("environment", {})
+        board_writes = labs_env.get("LABS_BOARD_WRITES") == "1"
         binary = find_binary()
         check_binary(binary)
         # Validate before creating a persisted run, then reserve one GPU task at a time.
@@ -262,7 +264,7 @@ class OpenCodeRunner:
                 context += thread_context(root, thread_id)
             run = self.store.start_run(task[:120], "opencode", {"task": task, "thread_id": thread_id, "repository": str(root),
                 "review":gate, "workflow":policy.get("mode"), "model": settings.model, "model_provider": settings.provider, "runtime_version": SUPPORTED_VERSION, "approval_mode": "ask", "context_sources": context_sources})
-            control = {"review": review, "gate":gate, "managed":bool(policy), "task": task, "answer_phase": False, "inspection_tools": [], "context": context, "sources": context_sources, "stop": threading.Event(), "proc": None, "session": None,
+            control = {"review": review, "gate":gate, "managed":bool(policy), "board_writes":board_writes, "task": task, "answer_phase": False, "inspection_tools": [], "context": context, "sources": context_sources, "stop": threading.Event(), "proc": None, "session": None,
                        "thread": None, "api_lock": threading.Lock(), "process_lock": threading.Lock()}
             self.active[run["id"]] = control
             thread = threading.Thread(target=self._execute, args=(run["id"], root, task, config, binary, control, settings), daemon=True)
@@ -725,6 +727,8 @@ class OpenCodeRunner:
         with control["api_lock"]:
             if control["stop"].is_set():
                 raise ValueError("This run is cancelling.")
+            if reply == "run" and control.get("board_writes"):
+                raise ValueError("Labs board writes require individual approvals for this run")
             if reply == "run" and control.get("managed"):
                 raise ValueError("Project review policy requires individual command approval")
             if reply in {"run", "ask"}:
